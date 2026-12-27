@@ -1,8 +1,9 @@
 name: 云端安卓模拟器（noVNC 可视可玩）
 
-# 一个工作流出两种安卓：
-#   google   = google_apis_playstore（有谷歌框架 + Play 商店入口）
-#   nogoogle = default（AOSP，无谷歌服务，启动更快）
+# 一个工作流出三种安卓：
+#   google      = google_apis_playstore（谷歌框架 + Play 商店；商店装东西要登录 Google 账号）
+#   gms-nostore = google_apis（有谷歌服务/框架，但没有 Play 商店，不用登录，适合 adb 装 APK）
+#   nogoogle    = default（纯净 AOSP，无任何谷歌组件，启动最快）
 # 要同时有两台：Actions → Run workflow 先选 google 跑一次，再选 nogoogle 跑一次（允许并发）。
 
 on:
@@ -12,7 +13,7 @@ on:
         description: "镜像类型"
         type: choice
         required: true
-        options: [google, nogoogle]
+        options: [google, gms-nostore, nogoogle]
         default: google
       api-level:
         description: "Android 版本（API Level）"
@@ -91,10 +92,12 @@ jobs:
       - name: 镜像参数
         id: img
         run: |
-          if [ "$VARIANT" = "google" ]; then
-            echo "target=google_apis_playstore" >> "$GITHUB_OUTPUT"
-            echo "boot=1500" >> "$GITHUB_OUTPUT"
-          else
+          case "$VARIANT" in
+            google)      echo "target=google_apis_playstore" >> "$GITHUB_OUTPUT"; echo "boot=1500" >> "$GITHUB_OUTPUT" ;;
+            gms-nostore) echo "target=google_apis" >> "$GITHUB_OUTPUT"; echo "boot=1200" >> "$GITHUB_OUTPUT" ;;
+            *)           echo "target=default" >> "$GITHUB_OUTPUT"; echo "boot=900" >> "$GITHUB_OUTPUT" ;;
+          esac
+          if false; then
             echo "target=default" >> "$GITHUB_OUTPUT"
             echo "boot=900" >> "$GITHUB_OUTPUT"
           fi
