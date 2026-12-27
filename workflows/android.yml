@@ -1,0 +1,134 @@
+name: 云端安卓模拟器（noVNC 可视可玩）
+
+# 同一个工作流跑两种镜像：
+#   google  = API 34 google_apis_playstore（带谷歌框架 + Play 商店，能装要 GMS 的应用）
+#   nogoogle= API 34 default（AOSP 纯安卓，无谷歌服务，启动更快）
+# 想同时有两台：Actions → Run workflow，选 google 跑一次，再选 nogoogle 跑一次（可并发）。
+
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: "镜像类型"
+        type: choice
+        required: true
+        options: [google, nogoogle]
+        default: google
+      api-level:
+        description: "Android 版本"
+        type: choice
+        options: ["34", "33", "30"]
+        default: "34"
+      minutes:
+        description: "保持在线分钟数（跑完自动回收）"
+        type: string
+        default: "40"
+
+permissions:
+  contents: read
+
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      DISPLAY: :99
+      VARIANT: ${{ inputs.variant }}
+      KEEP_MIN: ${{ inputs.minutes }}
+      API: ${{ inputs.api-level }}
+
+    steps:
+      - name: 安装 noVNC / x11vnc / cloudflared
+        run: |
+          set -e
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq x11vnc novnc websockify socat xvfb imagemagick
+          curl -fsSL -o /tmp/cf \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          sudo install -m 755 /tmp/cf /usr/local/bin/cloudflared
+          cloudflared --version
+
+      - name: 启动 Xvfb + VNC + 隧道
+        run: |
+          set -e
+          Xvfb $DISPLAY -screen 0 1366x768x24 -ac >/tmp/xvfb.log 2>&1 &
+          sleep 3
+          PASS=$(tr -dc 'A-Z0-9' < /dev/urandom | head -c 8)
+          echo "VNC_PASS=$PASS" >> "$GITHUB_ENV"
+          x11vnc -display $DISPLAY -rfbport 5900 -passwd "$PASS" -forever -shared -bg -noxdamage -quiet
+          sleep 2
+          websockify --web /usr/share/novnc 6080 localhost:5900 >/tmp/ws.log 2>&1 &
+          nohup cloudflared tunnel --url http://localhost:6080 --no-autoupdate >/tmp/cf.log 2>&1 &
+          URL=""
+          for i in $(seq 1 60); do
+            URL=$(grep -aoE 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/cf.log | head -1 || true)
+            [ -n "$URL" ] && break
+            sleep 2
+          done
+          [ -n "$URL" ] || { echo "隧道没起来"; tail -20 /tmp/cf.log; exit 1; }
+          echo "======================================================"  | tee /tmp/url.txt
+          echo "  打开： $URL/vnc.html    （Connect 后输密码）"      | tee -a /tmp/url.txt
+          echo "  密码： $PASS"                                      | tee -a /tmp/url.txt
+          echo "======================================================"  | tee -a /tmp/url.txt
+
+      - name: 选择镜像参数
+        id: img
+        run: |
+          if [ "$VARIANT" = "google" ]; then
+            echo "target=google_apis_playstore" >> "$GITHUB_OUTPUT"
+            echo "hw=8" >> "$GITHUB_OUTPUT"
+            echo "boot=15m" >> "$GITHUB_OUTPUT"
+          else
+            echo "target=default" >> "$GITHUB_OUTPUT"
+            echo "hw=4" >> "$GITHUB_OUTPUT"
+            echo "boot=10m" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 启动安卓模拟器（画面出现在上面的 VNC 里）
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ env.API }}
+          target: ${{ steps.img.outputs.target }}
+          arch: x86_64
+          cores: ${{ steps.img.outputs.hw }}
+          ram-size: 4096
+          heap-size: 512M
+          disk-size: 8G
+          disable-animations: true
+          disable-detected-hardware-acceleration: false
+          force-quit: true
+          boot-timeout: ${{ steps.img.outputs.boot }}
+          # 不加 -no-window：让模拟器窗口画在 Xvfb 上，好通过 noVNC 看和点
+          emulator-options: -no-snapshot-save -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -skin 768x1366
+          script: |
+            echo "===== 设备信息 ====="
+            adb shell getprop ro.build.version.release
+            adb shell getprop ro.product.model
+            adb shell getprop ro.build.fingerprint
+            echo "===== 有没有谷歌框架 ====="
+            adb shell pm list packages | grep -E 'com.android.vending|com.google.android.gms' || echo "(无 GMS，AOSP 干净镜像)"
+            adb shell wm size 768x1366 || true
+            echo "已开机，保持在线 ${KEEP_MIN} 分钟；每 5 分钟抓一张屏作为进度存档"
+            i=0; end=$((KEEP_MIN*60))
+            while [ $i -lt $end ]; do
+              sleep 30; i=$((i+30))
+              if [ $((i % 300)) -eq 0 ]; then
+                adb exec-out screencap -p > "shots/$(printf '%04d' $i).png" 2>/dev/null || true
+              fi
+            done
+
+      - name: 导出截图与诊断
+        if: always()
+        run: |
+          mkdir -p out
+          cp -r shots out/ 2>/dev/null || true
+          cp /tmp/url.txt out/ 2>/dev/null || true
+          tail -60 /tmp/cf.log > out/cloudflared.log 2>/dev/null || true
+          test -d out/shots || exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emulator-screenshots-${{ inputs.variant }}
+          path: out/
+          if-no-files-found: ignore
+          retention-days: 7
