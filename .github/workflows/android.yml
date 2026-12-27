@@ -56,11 +56,16 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
 
-      - name: 安装 noVNC / x11vnc / cloudflared
+      - name: 安装 noVNC / x11vnc / 窗口管理器 / 模拟器依赖
         run: |
-          set -e
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq x11vnc novnc websockify xvfb
+          sudo apt-get update -qq || true
+          # 逐个装、失败不中断：runner 镜像换代时包名会变（libasound2 → libasound2t64），
+          # 之前用一条 apt 全装，一个包名不对就整体失败，模拟器起不来只表现为黑屏。
+          for pkg in x11vnc novnc websockify xvfb xterm openbox imagemagick x11-xserver-utils x11-utils \
+                     libpulse0 libpulse-dev libasound2t64 libasound2 libnss3 libxkbcommon0; do
+            sudo apt-get install -y -qq "$pkg" >/dev/null 2>&1 && echo "  ok  $pkg" || echo "  skip $pkg"
+          done
+          ldconfig -p | grep -E "libpulse.so.0" || echo "  ⚠ libpulse.so.0 仍缺失"
           curl -fsSL -o /tmp/cf \
             https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
           sudo install -m 755 /tmp/cf /usr/local/bin/cloudflared
@@ -69,8 +74,16 @@ jobs:
       - name: 起 Xvfb + VNC + 公网隧道
         run: |
           set -e
-          Xvfb $DISPLAY -screen 0 1440x900x24 -ac >/tmp/xvfb.log 2>&1 &
+          Xvfb $DISPLAY -screen 0 1920x1080x24 -ac >/tmp/xvfb.log 2>&1 &
           sleep 3
+          # Xvfb 默认根窗口是纯黑。先铺底色 + 起一个窗口管理器 + 开一个提示终端，
+          # 这样一连上 noVNC 就有画面，而不是等模拟器起来之前的一片黑。
+          xsetroot -display $DISPLAY -solid "#3F0B4B" || true
+          (openbox >/tmp/wm.log 2>&1 &) || true
+          (xterm -display $DISPLAY -geometry 88x16+40+40 -bg "#2b0a33" -fg "#F0E6F6" \
+             -fa Mono -fs 15 -T "boot log" \
+             -e bash -c 'echo "== Android 正在启动，请稍候 =="; for i in $(seq 1 60); do echo "$(date +%H:%M:%S) booting..."; sleep 10; done' >/tmp/xterm.log 2>&1) || true
+          sleep 2
           PASS=$(tr -dc 'A-Z0-9' < /dev/urandom | head -c 8)
           echo "VNC_PASS=$PASS" >> "$GITHUB_ENV"
           x11vnc -display $DISPLAY -rfbport 5900 -passwd "$PASS" -forever -shared -bg -noxdamage -quiet
@@ -127,9 +140,17 @@ jobs:
           enable-hw-keyboard: "true"
           emulator-boot-timeout: ${{ steps.img.outputs.boot }}
           # 故意不加 -no-window：窗口要画到 Xvfb 上，才能在 noVNC 里看到和点击
-          emulator-options: -no-snapshot-save -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          # -skin/-scale 让窗口尺寸落在 1920x1080 内，否则窗口管理器摆不好就"看不到画面"
+          emulator-options: -no-snapshot-save -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -skin 768x1280 -scale 0.62
           script: |
             mkdir -p shots
+            # 解锁并回到桌面：noVNC 一连上就是 launcher，而不是滑动解锁那一屏
+            adb wait-for-device
+            adb shell input keyevent KEYCODE_WAKEUP || true
+            adb shell wm dismiss-keyguard || true
+            adb shell input swipe 384 1050 384 320 || true
+            adb shell am start -a android.intent.action.MAIN -c android.intent.category.HOME || true
+            sleep 4
             echo "===== 设备 ====="
             adb shell getprop ro.build.version.release
             adb shell getprop ro.product.model
