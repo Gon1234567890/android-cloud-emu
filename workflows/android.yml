@@ -1,10 +1,10 @@
 name: 云端安卓模拟器（noVNC 可视可玩）
 
-# 一个工作流出三种安卓：
-#   google      = google_apis_playstore（谷歌框架 + Play 商店；商店装东西要登录 Google 账号）
-#   gms-nostore = google_apis（有谷歌服务/框架，但没有 Play 商店，不用登录，适合 adb 装 APK）
-#   nogoogle    = default（纯净 AOSP，无任何谷歌组件，启动最快）
-# 要同时有两台：Actions → Run workflow 先选 google 跑一次，再选 nogoogle 跑一次（允许并发）。
+# 三种镜像：
+#   google      = google_apis_playstore（谷歌框架 + Play 商店；商店下载需登录 Google 账号）
+#   gms-nostore = google_apis（有 GMS 服务、无商店、不用登录，适合配合 apks 参数装 APK）
+#   nogoogle    = default（纯净 AOSP，启动最快）
+# 要同时两台：Actions → Run workflow 分别选不同 variant，允许并发运行。
 
 on:
   workflow_dispatch:
@@ -14,7 +14,7 @@ on:
         type: choice
         required: true
         options: [google, gms-nostore, nogoogle]
-        default: google
+        default: gms-nostore
       api-level:
         description: "Android 版本（API Level）"
         type: choice
@@ -25,7 +25,7 @@ on:
         type: string
         default: "40"
       apks:
-        description: "可选：APK 直链，空格或换行分隔，开机后自动 adb install"
+        description: "可选：APK 直链，空格分隔，开机后自动 adb install -r -g"
         type: string
         required: false
         default: ""
@@ -46,7 +46,9 @@ jobs:
       APKS: ${{ inputs.apks }}
 
     steps:
-      - name: 启用 KVM（官方要求，否则模拟器退化成软件模拟、慢到不可用）
+      - uses: actions/checkout@v4
+
+      - name: 启用 KVM（官方要求；没有它就是纯软件模拟，慢到不可用）
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
             | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -86,20 +88,19 @@ jobs:
             echo "=============================================================="
             echo "  地址： $URL/vnc.html"
             echo "  密码： $PASS"
-            echo "  （页面里点 Connect → 输密码；左侧竖条可切全屏/复制粘贴）"
+            echo "  （点 Connect → 输密码；左侧竖条可切全屏、剪贴板）"
             echo "=============================================================="
           } | tee /tmp/url.txt
 
-      - name: 把访问地址发布为 commit status（运行中就能读到，不必翻日志）
+      - name: 发布访问地址到 commit status（运行中即可读取，无需翻日志）
         if: always()
         continue-on-error: true
-        run: |
-          [ -f /tmp/url.txt ] || exit 0
-          SHA="${{ github.sha }}"
-          DESC=$(sed -n 's/^  地址： //p;/^  密码： /{s/^  密码： /| pass=/;p}' /tmp/url.txt | tr -d '
-' | cut -c1-140)
-          curl -s -X POST             -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}"             -H "Accept: application/vnd.github+json"             "https://api.github.com/repos/${{ github.repository }}/statuses/$SHA"             -d "{"state":"success","context":"cloud-android/access","description":"$DESC"}" >/dev/null
-          echo "已发布： $DESC"
+        env:
+          GH_API: https://api.github.com
+          GH_REPO: ${{ github.repository }}
+          GH_SHA: ${{ github.sha }}
+          GH_RUNTIME_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash tools/publish-url.sh
 
       - name: 镜像参数
         id: img
@@ -125,7 +126,7 @@ jobs:
           disable-linux-hw-accel: "false"
           enable-hw-keyboard: "true"
           emulator-boot-timeout: ${{ steps.img.outputs.boot }}
-          # 故意不加 -no-window：窗口画在 Xvfb 上，才能通过 noVNC 看到并点击
+          # 故意不加 -no-window：窗口要画到 Xvfb 上，才能在 noVNC 里看到和点击
           emulator-options: -no-snapshot-save -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
             mkdir -p shots
@@ -141,7 +142,7 @@ jobs:
               i=0
               for u in $APKS; do
                 i=$((i+1)); f="app$i.apk"
-                curl -fsSL -o "$f" "$u" && adb install -r -g "$f" && echo "OK $u" || echo "FAIL $u"
+                if curl -fsSL -o "$f" "$u"; then adb install -r -g "$f" && echo "OK $u"; else echo "DOWNLOAD FAIL $u"; fi
                 rm -f "$f"
               done
             fi
@@ -149,7 +150,9 @@ jobs:
             i=0; end=$((KEEP_MIN*60))
             while [ "$i" -lt "$end" ]; do
               sleep 30; i=$((i+30))
-              [ $((i % 300)) -eq 0 ] && adb exec-out screencap -p > "shots/$(printf '%04d' "$i").s.png" || true
+              if [ $((i % 300)) -eq 0 ]; then
+                adb exec-out screencap -p > "shots/$(printf '%04d' "$i").png" || true
+              fi
             done
 
       - name: 收拢诊断与截图
