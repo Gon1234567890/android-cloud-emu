@@ -32,6 +32,7 @@ on:
 
 permissions:
   contents: read
+  statuses: write
 
 jobs:
   emulator:
@@ -89,6 +90,17 @@ jobs:
             echo "=============================================================="
           } | tee /tmp/url.txt
 
+      - name: 把访问地址发布为 commit status（运行中就能读到，不必翻日志）
+        if: always()
+        continue-on-error: true
+        run: |
+          [ -f /tmp/url.txt ] || exit 0
+          SHA="${{ github.sha }}"
+          DESC=$(sed -n 's/^  地址： //p;/^  密码： /{s/^  密码： /| pass=/;p}' /tmp/url.txt | tr -d '
+' | cut -c1-140)
+          curl -s -X POST             -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}"             -H "Accept: application/vnd.github+json"             "https://api.github.com/repos/${{ github.repository }}/statuses/$SHA"             -d "{"state":"success","context":"cloud-android/access","description":"$DESC"}" >/dev/null
+          echo "已发布： $DESC"
+
       - name: 镜像参数
         id: img
         run: |
@@ -97,10 +109,6 @@ jobs:
             gms-nostore) echo "target=google_apis" >> "$GITHUB_OUTPUT"; echo "boot=1200" >> "$GITHUB_OUTPUT" ;;
             *)           echo "target=default" >> "$GITHUB_OUTPUT"; echo "boot=900" >> "$GITHUB_OUTPUT" ;;
           esac
-          if false; then
-            echo "target=default" >> "$GITHUB_OUTPUT"
-            echo "boot=900" >> "$GITHUB_OUTPUT"
-          fi
 
       - name: 启动模拟器（画面在上面那个 VNC 里）
         uses: reactivecircus/android-emulator-runner@v2
