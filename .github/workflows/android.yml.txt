@@ -1,0 +1,174 @@
+name: 云端安卓模拟器（noVNC 可视可玩）
+
+# 三种镜像：
+#   google      = google_apis_playstore（谷歌框架 + Play 商店；商店下载需登录 Google 账号）
+#   gms-nostore = google_apis（有 GMS 服务、无商店、不用登录，适合配合 apks 参数装 APK）
+#   nogoogle    = default（纯净 AOSP，启动最快）
+# 要同时两台：Actions → Run workflow 分别选不同 variant，允许并发运行。
+
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: "镜像类型"
+        type: choice
+        required: true
+        options: [google, gms-nostore, nogoogle]
+        default: gms-nostore
+      api-level:
+        description: "Android 版本（API Level）"
+        type: choice
+        options: ["34", "33", "30"]
+        default: "34"
+      minutes:
+        description: "保持在线分钟数"
+        type: string
+        default: "40"
+      apks:
+        description: "可选：APK 直链，空格分隔，开机后自动 adb install -r -g"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  statuses: write
+
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      DISPLAY: ":99"
+      VARIANT: ${{ inputs.variant }}
+      KEEP_MIN: ${{ inputs.minutes }}
+      API: ${{ inputs.api-level }}
+      APKS: ${{ inputs.apks }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 启用 KVM（官方要求；没有它就是纯软件模拟，慢到不可用）
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: 安装 noVNC / x11vnc / cloudflared
+        run: |
+          set -e
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq x11vnc novnc websockify xvfb
+          curl -fsSL -o /tmp/cf \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          sudo install -m 755 /tmp/cf /usr/local/bin/cloudflared
+          cloudflared --version
+
+      - name: 起 Xvfb + VNC + 公网隧道
+        run: |
+          set -e
+          Xvfb $DISPLAY -screen 0 1440x900x24 -ac >/tmp/xvfb.log 2>&1 &
+          sleep 3
+          PASS=$(tr -dc 'A-Z0-9' < /dev/urandom | head -c 8)
+          echo "VNC_PASS=$PASS" >> "$GITHUB_ENV"
+          x11vnc -display $DISPLAY -rfbport 5900 -passwd "$PASS" -forever -shared -bg -noxdamage -quiet
+          sleep 2
+          websockify --web /usr/share/novnc 6080 localhost:5900 >/tmp/ws.log 2>&1 &
+          nohup cloudflared tunnel --url http://localhost:6080 --no-autoupdate >/tmp/cf.log 2>&1 &
+          URL=""
+          for i in $(seq 1 60); do
+            URL=$(grep -aoE 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/cf.log | head -1 || true)
+            [ -n "$URL" ] && break
+            sleep 2
+          done
+          [ -n "$URL" ] || { echo "隧道未启动"; tail -30 /tmp/cf.log; exit 1; }
+          {
+            echo "=============================================================="
+            echo "  地址： $URL/vnc.html"
+            echo "  密码： $PASS"
+            echo "  （点 Connect → 输密码；左侧竖条可切全屏、剪贴板）"
+            echo "=============================================================="
+          } | tee /tmp/url.txt
+
+      - name: 发布访问地址到 commit status（运行中即可读取，无需翻日志）
+        if: always()
+        continue-on-error: true
+        env:
+          GH_API: https://api.github.com
+          GH_REPO: ${{ github.repository }}
+          GH_SHA: ${{ github.sha }}
+          GH_RUNTIME_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash tools/publish-url.sh
+
+      - name: 镜像参数
+        id: img
+        run: |
+          case "$VARIANT" in
+            google)      echo "target=google_apis_playstore" >> "$GITHUB_OUTPUT"; echo "boot=1500" >> "$GITHUB_OUTPUT" ;;
+            gms-nostore) echo "target=google_apis" >> "$GITHUB_OUTPUT"; echo "boot=1200" >> "$GITHUB_OUTPUT" ;;
+            *)           echo "target=default" >> "$GITHUB_OUTPUT"; echo "boot=900" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: 启动模拟器（画面在上面那个 VNC 里）
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ env.API }}
+          target: ${{ steps.img.outputs.target }}
+          arch: x86_64
+          cores: 4
+          ram-size: 4096M
+          heap-size: 512M
+          disk-size: 8192M
+          profile: pixel_6
+          disable-animations: true
+          disable-linux-hw-accel: "false"
+          enable-hw-keyboard: "true"
+          emulator-boot-timeout: ${{ steps.img.outputs.boot }}
+          # 故意不加 -no-window：窗口要画到 Xvfb 上，才能在 noVNC 里看到和点击
+          emulator-options: -no-snapshot-save -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            mkdir -p shots
+            echo "===== 设备 ====="
+            adb shell getprop ro.build.version.release
+            adb shell getprop ro.product.model
+            adb shell getprop ro.build.fingerprint
+            echo "===== 谷歌框架 ====="
+            adb shell pm list packages | grep -E 'com.android.vending|com.google.android.gms' \
+              || echo "（此镜像无 GMS：纯净 AOSP）"
+            if [ -n "$APKS" ]; then
+              echo "===== 安装 APK ====="
+              i=0
+              for u in $APKS; do
+                i=$((i+1)); f="app$i.apk"
+                if curl -fsSL -o "$f" "$u"; then adb install -r -g "$f" && echo "OK $u"; else echo "DOWNLOAD FAIL $u"; fi
+                rm -f "$f"
+              done
+            fi
+            echo "开机完成，保持在线 ${KEEP_MIN} 分钟；每 5 分钟自动存一张截图"
+            i=0; end=$((KEEP_MIN*60))
+            while [ "$i" -lt "$end" ]; do
+              sleep 30; i=$((i+30))
+              if [ $((i % 300)) -eq 0 ]; then
+                adb exec-out screencap -p > "shots/$(printf '%04d' "$i").png" || true
+              fi
+            done
+
+      - name: 收拢诊断与截图
+        if: always()
+        run: |
+          mkdir -p out
+          cp -r shots out/ 2>/dev/null || true
+          cp /tmp/url.txt out/access-info.txt 2>/dev/null || true
+          tail -80 /tmp/cf.log > out/cloudflared.log 2>/dev/null || true
+          tail -40 /tmp/ws.log > out/websockify.log 2>/dev/null || true
+
+      - name: 上传产物
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-${{ inputs.variant }}
+          path: out/
+          if-no-files-found: ignore
+          retention-days: 7
