@@ -11,7 +11,8 @@ export ANDROID_DESC="$D"
 python3 - <<'PY'
 import json, os, urllib.request
 api, repo, sha, tok = (os.environ[k] for k in ("GH_API", "GH_REPO", "GH_SHA", "GH_RUNTIME_TOKEN"))
-body = json.dumps({"state": "success", "context": "cloud-android/access",
+ctx = "cloud-android/access/" + (os.environ.get("GH_VARIANT") or "default")
+body = json.dumps({"state": "success", "context": ctx,
                    "description": os.environ["ANDROID_DESC"]}).encode()
 req = urllib.request.Request(
     f"{api}/repos/{repo}/statuses/{sha}", data=body, method="POST",

@@ -13,6 +13,7 @@ adb shell settings put system screen_off_timeout 2147483647 >/dev/null 2>&1 || t
 adb shell settings put global stay_on_while_plugged_in 7 >/dev/null 2>&1 || true
 adb shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1 || true
 adb shell wm dismiss-keyguard >/dev/null 2>&1 || true
+adb shell input keyevent KEYCODE_HOME >/dev/null 2>&1 || true
 adb shell am start -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null 2>&1 || true
 adb shell settings put global captive_portal_mode 1 >/dev/null 2>&1 || true
 adb shell settings put global wifi_on 1 >/dev/null 2>&1 || true
@@ -21,6 +22,15 @@ if [ "$VARIANT" = "google" ]; then
   adb shell settings put secure user_installed_packages 1 >/dev/null 2>&1 || true
   adb shell cmd locale set-app-locales com.android.vending --locales zh-CN >/dev/null 2>&1 || true
   sleep 3
+fi
+# 开机完成后，把"启动提示终端"关掉并把模拟器窗口置顶（否则 noVNC 里一直看到 booting 滚动）
+for pat in 'geometry 60x10' 'Android 正在启动'; do
+  pkill -f "$pat" >/dev/null 2>&1 || true
+done
+if command -v xdotool >/dev/null 2>&1; then
+  xdotool search --name "Android Emulator" windowraise windowfocus 2>/dev/null || true
+else
+  wmctrl -a "Android Emulator" 2>/dev/null || true
 fi
 echo "Android release: $(adb shell getprop ro.build.version.release 2>/dev/null || echo '?')"
 adb shell pm list packages > /tmp/pkgs.txt 2>/dev/null || true

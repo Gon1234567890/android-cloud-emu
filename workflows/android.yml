@@ -61,7 +61,7 @@ jobs:
           sudo apt-get update -qq || true
           # 逐个装、失败不中断：runner 镜像换代时包名会变（libasound2 → libasound2t64），
           # 之前用一条 apt 全装，一个包名不对就整体失败，模拟器起不来只表现为黑屏。
-          for pkg in x11vnc novnc websockify xvfb xterm openbox imagemagick x11-xserver-utils x11-utils \
+          for pkg in x11vnc novnc websockify xvfb xterm openbox xdotool wmctrl imagemagick x11-xserver-utils x11-utils \
                      libpulse0 libpulse-dev libasound2t64 libasound2 libnss3 libxkbcommon0; do
             sudo apt-get install -y -qq "$pkg" >/dev/null 2>&1 && echo "  ok  $pkg" || echo "  skip $pkg"
           done
@@ -80,9 +80,9 @@ jobs:
           # 这样一连上 noVNC 就有画面，而不是等模拟器起来之前的一片黑。
           xsetroot -display $DISPLAY -solid "#3F0B4B" || true
           (openbox >/tmp/wm.log 2>&1 &) || true
-          (xterm -display $DISPLAY -geometry 88x16+40+40 -bg "#2b0a33" -fg "#F0E6F6" \
+          (xterm -display $DISPLAY -geometry 60x10+1180+12 -bg "#2b0a33" -fg "#F0E6F6" \
              -fa Mono -fs 15 -T "boot log" \
-             -e bash -c 'echo "== Android 正在启动，请稍候 =="; for i in $(seq 1 240); do echo "$(date +%H:%M:%S) booting..."; sleep 15; done' >/tmp/xterm.log 2>&1 &) || true
+             -e bash -c 'echo "== Android 正在启动，请稍候 =="; for i in $($(which seq || echo echo) 1 8); do echo "$(date +%H:%M:%S) booting..."; sleep 15; done; echo '（马上自动关闭，画面即出现）'' >/tmp/xterm.log 2>&1 &) || true
           sleep 2
           PASS=$(tr -dc 'A-Z0-9' < /dev/urandom | head -c 8)
           echo "VNC_PASS=$PASS" >> "$GITHUB_ENV"
@@ -112,6 +112,7 @@ jobs:
           GH_API: https://api.github.com
           GH_REPO: ${{ github.repository }}
           GH_SHA: ${{ github.sha }}
+          GH_VARIANT: ${{ env.VARIANT }}
           GH_RUNTIME_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash tools/publish-url.sh
 
@@ -127,7 +128,7 @@ jobs:
       - name: 启动模拟器（画面在上面那个 VNC 里）
         uses: reactivecircus/android-emulator-runner@v2
         env:
-          GITHUB_TOKEN:******
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         with:
           api-level: ${{ env.API }}
@@ -144,7 +145,7 @@ jobs:
           emulator-boot-timeout: ${{ steps.img.outputs.boot }}
           # 故意不加 -no-window：窗口要画到 Xvfb 上，才能在 noVNC 里看到和点击
           # -skin/-scale 让窗口尺寸落在 1920x1080 内，否则窗口管理器摆不好就"看不到画面"
-          emulator-options: -no-snapshot-save -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -skin 768x1280 -scale 0.62
+          emulator-options: -no-snapshot-save -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -skin 768x1280 -scale 0.8
           script: bash tools/keepalive.sh "$KEEP_MIN" "$APKS" "$VARIANT"
 
       - name: 收拢诊断与截图
