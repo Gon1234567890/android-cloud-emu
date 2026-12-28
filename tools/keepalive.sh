@@ -2,7 +2,9 @@
 # android-emulator-runner 会把 workflow 的 script 按行拆成独立 sh -c 执行，
 # 因此所有多行结构必须写在这里，workflow 只调用一行。
 set -u
-KEEP="${1:-40}"; APKS="${2:-}"; VARIANT="${3:-}"; mkdir -p shots
+KEEP="${1:-40}"; APKS="${2:-}"; VARIANT="${3:-unknown}"
+GITHUB_TOKEN="${GITHUB_TOKEN:-}"   # set -u 下未定义会直接终止脚本（上次就是这么把任务弄崩的）
+mkdir -p shots
 adb start-server >/dev/null 2>&1 || true
 adb wait-for-device >/dev/null 2>&1 || true
 # 关键：不让屏幕睡过去（日志里曾出现 screen_off_timeout 设置失败 → 之后画面变黑像“坏了”）
@@ -36,9 +38,12 @@ if [ -n "$APKS" ]; then
 fi
 # 把当前画面推回仓库 shots 分支，外部就能直接看到模拟器屏幕（不需要公网隧道）
 push_shot() {
+  [ -n "$GITHUB_TOKEN" ] || return 0
+  [ -n "${GITHUB_REPOSITORY:-}" ] || return 0
   adb exec-out screencap -p > /tmp/live.png 2>/dev/null || return 0
   [ -s /tmp/live.png ] || return 0
   git init -q /tmp/shotrepo >/dev/null 2>&1
+  git -C /tmp/shotrepo remote remove origin >/dev/null 2>&1 || true
   git -C /tmp/shotrepo remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" >/dev/null 2>&1 || true
   git -C /tmp/shotrepo fetch -q origin shots 2>/dev/null || true
   git -C /tmp/shotrepo checkout -q -B shots FETCH_HEAD 2>/dev/null || git -C /tmp/shotrepo checkout -q --orphan shots 2>/dev/null
