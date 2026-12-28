@@ -31,7 +31,7 @@ on:
         default: ""
 
 permissions:
-  contents: read
+  contents: write
   statuses: write
 
 jobs:
@@ -142,7 +142,7 @@ jobs:
           # 故意不加 -no-window：窗口要画到 Xvfb 上，才能在 noVNC 里看到和点击
           # -skin/-scale 让窗口尺寸落在 1920x1080 内，否则窗口管理器摆不好就"看不到画面"
           emulator-options: -no-snapshot-save -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -skin 768x1280 -scale 0.62
-          script: bash tools/keepalive.sh "$KEEP_MIN" "$APKS"
+          script: bash tools/keepalive.sh "$KEEP_MIN" "$APKS" "$VARIANT"
 
       - name: 收拢诊断与截图
         if: always()
