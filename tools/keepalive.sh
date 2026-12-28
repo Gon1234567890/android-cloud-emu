@@ -63,3 +63,5 @@ while [ "$(date +%s)" -lt "$end" ]; do
   [ $((n % 2)) -eq 0 ] && push_shot || true
 done
 exit 0
+
+# 触发工作流重新解析
