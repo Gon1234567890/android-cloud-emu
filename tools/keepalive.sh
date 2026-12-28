@@ -1,34 +1,60 @@
 #!/usr/bin/env bash
-# android-emulator-runner 会把 workflow 里的 script 按行拆成独立 sh -c 执行，
-# 因此 if / while / 续行 这类多行结构必须写在这个文件里，workflow 只调用一行。
+# android-emulator-runner 会把 workflow 的 script 按行拆成独立 sh -c 执行，
+# 因此所有多行结构必须写在这里，workflow 只调用一行。
 set -u
-KEEP="${1:-40}"; APKS="${2:-}"; mkdir -p shots
+KEEP="${1:-40}"; APKS="${2:-}"; VARIANT="${3:-}"; mkdir -p shots
 adb start-server >/dev/null 2>&1 || true
 adb wait-for-device >/dev/null 2>&1 || true
+# 关键：不让屏幕睡过去（日志里曾出现 screen_off_timeout 设置失败 → 之后画面变黑像“坏了”）
+adb shell svc power stayon true >/dev/null 2>&1 || true
+adb shell settings put system screen_off_timeout 2147483647 >/dev/null 2>&1 || true
+adb shell settings put global stay_on_while_plugged_in 7 >/dev/null 2>&1 || true
 adb shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1 || true
 adb shell wm dismiss-keyguard >/dev/null 2>&1 || true
-adb shell input swipe 384 1050 384 320 >/dev/null 2>&1 || true
 adb shell am start -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null 2>&1 || true
+adb shell settings put global captive_portal_mode 1 >/dev/null 2>&1 || true
+adb shell settings put global wifi_on 1 >/dev/null 2>&1 || true
+# Play 镜像常见“故障”：网络状态未知 / 语言区域，先处理掉
+if [ "$VARIANT" = "google" ]; then
+  adb shell settings put secure user_installed_packages 1 >/dev/null 2>&1 || true
+  adb shell cmd locale set-app-locales com.android.vending --locales zh-CN >/dev/null 2>&1 || true
+  sleep 3
+fi
 echo "Android release: $(adb shell getprop ro.build.version.release 2>/dev/null || echo '?')"
 adb shell pm list packages > /tmp/pkgs.txt 2>/dev/null || true
 grep -q com.android.vending /tmp/pkgs.txt && echo "有 Play 商店" || echo "无 Play 商店"
-grep -q com.google.android.gms /tmp/pkgs.txt && echo "有 GMS" || echo "无 GMS（纯净 AOSP）"
+grep -q com.google.android.gms /tmp/pkgs.txt && echo "有 GMS" || echo "无 GMS"
 if [ -n "$APKS" ]; then
   i=0
   for u in $APKS; do
     i=$((i+1))
     if curl -fsSL -o "/tmp/app$i.apk" "$u"; then
       adb install -r -g "/tmp/app$i.apk" >/dev/null 2>&1 && echo "OK $u" || echo "INSTALL FAIL $u"
-    else
-      echo "DOWNLOAD FAIL $u"
-    fi
+    else echo "DOWNLOAD FAIL $u"; fi
     rm -f "/tmp/app$i.apk"
   done
 fi
-echo "保活 ${KEEP} 分钟（adb 抖动不会中断；每 60 秒存一张截图）"
-end=$(( $(date +%s) + KEEP*60 ))
+# 把当前画面推回仓库 shots 分支，外部就能直接看到模拟器屏幕（不需要公网隧道）
+push_shot() {
+  adb exec-out screencap -p > /tmp/live.png 2>/dev/null || return 0
+  [ -s /tmp/live.png ] || return 0
+  git init -q /tmp/shotrepo >/dev/null 2>&1
+  git -C /tmp/shotrepo remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" >/dev/null 2>&1 || true
+  git -C /tmp/shotrepo fetch -q origin shots 2>/dev/null || true
+  git -C /tmp/shotrepo checkout -q -B shots FETCH_HEAD 2>/dev/null || git -C /tmp/shotrepo checkout -q --orphan shots 2>/dev/null
+  git -C /tmp/shotrepo config user.email "ci@local" ; git -C /tmp/shotrepo config user.name "ci"
+  git -C /tmp/shotrepo rm -q -r --cached . >/dev/null 2>&1 || true
+  mkdir -p /tmp/shotrepo/"$VARIANT" && cp /tmp/live.png /tmp/shotrepo/"$VARIANT"/live.png
+  date -u > /tmp/shotrepo/"$VARIANT"/updated.txt
+  git -C /tmp/shotrepo add -A >/dev/null 2>&1
+  git -C /tmp/shotrepo commit -qm "shot $VARIANT" >/dev/null 2>&1 || return 0
+  git -C /tmp/shotrepo push -q -f origin shots >/dev/null 2>&1 || true
+}
+echo "保活 ${KEEP} 分钟，画面会持续推回 shots 分支"
+end=$(( $(date +%s) + KEEP*60 )); n=0
 while [ "$(date +%s)" -lt "$end" ]; do
-  sleep 20
-  adb exec-out screencap -p > "shots/$(date +%H%M%S).png" 2>/dev/null || true
+  sleep 45; n=$((n+1))
+  adb shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1 || true
+  [ $((n % 2)) -eq 0 ] && push_shot || true
 done
 exit 0
