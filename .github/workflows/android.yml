@@ -142,41 +142,7 @@ jobs:
           # 故意不加 -no-window：窗口要画到 Xvfb 上，才能在 noVNC 里看到和点击
           # -skin/-scale 让窗口尺寸落在 1920x1080 内，否则窗口管理器摆不好就"看不到画面"
           emulator-options: -no-snapshot-save -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -skin 768x1280 -scale 0.62
-          script: |
-            mkdir -p shots
-            # 解锁并回到桌面：noVNC 一连上就是 launcher，而不是滑动解锁那一屏
-            adb wait-for-device
-            adb shell input keyevent KEYCODE_WAKEUP || true
-            adb shell wm dismiss-keyguard || true
-            adb shell input swipe 384 1050 384 320 || true
-            adb shell am start -a android.intent.action.MAIN -c android.intent.category.HOME || true
-            sleep 4
-            echo "===== 设备 ====="
-            adb shell getprop ro.build.version.release
-            adb shell getprop ro.product.model
-            adb shell getprop ro.build.fingerprint
-            echo "===== 谷歌框架 ====="
-            adb shell pm list packages > /tmp/pkgs.txt || true
-            grep -E "com.android.vending" /tmp/pkgs.txt >/dev/null 2>&1 && echo "有 Play 商店" || echo "无 Play 商店"
-            grep -E "com.google.android.gms" /tmp/pkgs.txt >/dev/null 2>&1 && echo "有 GMS" || echo "无 GMS（纯净 AOSP）"
-            if [ -n "$APKS" ]; then
-              echo "===== 安装 APK ====="
-              i=0
-              for u in $APKS; do
-                i=$((i+1)); f="app$i.apk"
-                if curl -fsSL -o "$f" "$u"; then adb install -r -g "$f" && echo "OK $u"; else echo "DOWNLOAD FAIL $u"; fi
-                rm -f "$f"
-              done
-            fi
-            echo "开机完成，保持在线 ${KEEP_MIN} 分钟；每 5 分钟自动存一张截图"
-            echo "注意：整个保活期间即使 adb 抖动也不会退出"
-            i=0; end=$((KEEP_MIN*60))
-            while [ "$i" -lt "$end" ]; do
-              sleep 30; i=$((i+30))
-              if [ $((i % 300)) -eq 0 ]; then
-                adb exec-out screencap -p > "shots/$(printf '%04d' "$i").png" || true
-              fi
-            done
+          script: bash tools/keepalive.sh "$KEEP_MIN" "$APKS"
 
       - name: 收拢诊断与截图
         if: always()
