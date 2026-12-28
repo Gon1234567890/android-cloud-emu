@@ -127,7 +127,7 @@ jobs:
       - name: 启动模拟器（画面在上面那个 VNC 里）
         uses: reactivecircus/android-emulator-runner@v2
         env:
-          GITHUB_TOKEN:******
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         with:
           api-level: ${{ env.API }}
