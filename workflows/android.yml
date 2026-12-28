@@ -82,7 +82,7 @@ jobs:
           (openbox >/tmp/wm.log 2>&1 &) || true
           (xterm -display $DISPLAY -geometry 88x16+40+40 -bg "#2b0a33" -fg "#F0E6F6" \
              -fa Mono -fs 15 -T "boot log" \
-             -e bash -c 'echo "== Android 正在启动，请稍候 =="; for i in $(seq 1 60); do echo "$(date +%H:%M:%S) booting..."; sleep 10; done' >/tmp/xterm.log 2>&1) || true
+             -e bash -c 'echo "== Android 正在启动，请稍候 =="; for i in $(seq 1 240); do echo "$(date +%H:%M:%S) booting..."; sleep 15; done' >/tmp/xterm.log 2>&1 &) || true
           sleep 2
           PASS=$(tr -dc 'A-Z0-9' < /dev/urandom | head -c 8)
           echo "VNC_PASS=$PASS" >> "$GITHUB_ENV"
