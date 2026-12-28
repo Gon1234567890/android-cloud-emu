@@ -156,8 +156,9 @@ jobs:
             adb shell getprop ro.product.model
             adb shell getprop ro.build.fingerprint
             echo "===== 谷歌框架 ====="
-            adb shell pm list packages | grep -E 'com.android.vending|com.google.android.gms' \
-              || echo "（此镜像无 GMS：纯净 AOSP）"
+            adb shell pm list packages > /tmp/pkgs.txt || true
+            grep -E "com.android.vending" /tmp/pkgs.txt >/dev/null 2>&1 && echo "有 Play 商店" || echo "无 Play 商店"
+            grep -E "com.google.android.gms" /tmp/pkgs.txt >/dev/null 2>&1 && echo "有 GMS" || echo "无 GMS（纯净 AOSP）"
             if [ -n "$APKS" ]; then
               echo "===== 安装 APK ====="
               i=0
@@ -168,6 +169,7 @@ jobs:
               done
             fi
             echo "开机完成，保持在线 ${KEEP_MIN} 分钟；每 5 分钟自动存一张截图"
+            echo "注意：整个保活期间即使 adb 抖动也不会退出"
             i=0; end=$((KEEP_MIN*60))
             while [ "$i" -lt "$end" ]; do
               sleep 30; i=$((i+30))
