@@ -1,0 +1,26 @@
+== 窗口列表 ==
+0x0100000a  0 769  0    54   506  runnervmee2he Emulator
+0x01000007  0 1    20   768  1280 runnervmee2he Android Emulator - test:5554
+0x01000010  0 1    20   410  127  runnervmee2he Emulator Running in Nested Virtualization
+0x0100001c  0 0    0    468  1    runnervmee2he Emulator
+== xdotool 几何 ==
+Window 16777223
+  Position: 1,20 (screen: 0)
+  Geometry: 768x1280
+Window 16777244
+  Position: 0,0 (screen: 0)
+  Geometry: 468x1
+Window 16777226
+  Position: 769,0 (screen: 0)
+  Geometry: 54x506
+Window 16777223
+  Position: 1,20 (screen: 0)
+  Geometry: 768x1280
+Window 16777232
+  Position: 1,20 (screen: 0)
+  Geometry: 410x127
+== 根窗口 ==
+  Width: 820
+  Height: 1400
+  Border width: 0
+  -geometry 820x1400+0+0
