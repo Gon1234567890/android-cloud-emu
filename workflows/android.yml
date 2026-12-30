@@ -74,7 +74,7 @@ jobs:
       - name: 起 Xvfb + VNC + 公网隧道
         run: |
           set -e
-          Xvfb $DISPLAY -screen 0 768x1280x24 -ac >/tmp/xvfb.log 2>&1 &
+          Xvfb $DISPLAY -screen 0 820x1400x24 -ac >/tmp/xvfb.log 2>&1 &
           sleep 3
           # 桌面尺寸直接等于设备帧尺寸（768x1280），再让窗口管理器去掉标题栏、
           # 把模拟器窗口摆到 0,0 并铺满 —— noVNC 里看到的就是一整块手机屏。
@@ -92,6 +92,7 @@ jobs:
             </applications>
           </openbox_config>
           RCXML
+          xrandr --display $DISPLAY --dpi 96 2>/dev/null || true
           xsetroot -display $DISPLAY -solid "#000000" || true
           (openbox >/tmp/wm.log 2>&1 &) || true
           sleep 2
@@ -140,6 +141,10 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          QT_AUTO_SCREEN_SCALE_FACTOR: "0"
+          QT_ENABLE_HIGHDPI_SCALING: "0"
+          QT_SCALE_FACTOR: "1"
+          QT_SCREEN_SCALE_FACTORS: "1"
           GITHUB_REPOSITORY: ${{ github.repository }}
         with:
           api-level: ${{ env.API }}

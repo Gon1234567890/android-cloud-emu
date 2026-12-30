@@ -27,11 +27,22 @@ fi
 for pat in 'geometry 60x10' 'Android 正在启动'; do
   pkill -f "$pat" >/dev/null 2>&1 || true
 done
-if command -v xdotool >/dev/null 2>&1; then
-  xdotool search --name "Android Emulator" windowraise windowfocus 2>/dev/null || true
-else
-  wmctrl -a "Android Emulator" 2>/dev/null || true
-fi
+# 把模拟器窗口强制铺满桌面（Xvfb 820x1400，设备帧 768x1280）
+WINS=$(xdotool search --name "Android Emulator" 2>/dev/null; xdotool search --class "qemu" 2>/dev/null; xdotool search --class "emulator" 2>/dev/null)
+for round in 1 2 3; do
+  for w in $WINS; do
+    xdotool windowmap "$w" 2>/dev/null || true
+    xdotool windowsync "$w" 2>/dev/null || true
+    xdotool windowmove "$w" 0 0 2>/dev/null || true
+    xdotool windowsize "$w" 768 1320 2>/dev/null || true
+    xdotool windowraise "$w" 2>/dev/null || true
+  done
+  wmctrl -r :ACTIVE: -e 0,0,0,768,1320 2>/dev/null || true
+  sleep 2
+done
+{ echo "== 窗口列表 =="; wmctrl -lG 2>/dev/null || true
+  echo "== xdotool 几何 =="; for w in $WINS; do xdotool getwindowgeometry "$w" 2>/dev/null; done
+  echo "== 根窗口 =="; xwininfo -root -display "${DISPLAY:-:99}" 2>/dev/null | egrep -i "width|height|geometry" ; } > /tmp/geom.txt 2>/dev/null || true
 echo "Android release: $(adb shell getprop ro.build.version.release 2>/dev/null || echo '?')"
 adb shell pm list packages > /tmp/pkgs.txt 2>/dev/null || true
 grep -q com.android.vending /tmp/pkgs.txt && echo "有 Play 商店" || echo "无 Play 商店"
@@ -67,6 +78,7 @@ push_shot() {
   git -C /tmp/shotrepo rm -q -r --cached . >/dev/null 2>&1 || true
   mkdir -p /tmp/shotrepo/"$VARIANT" && cp /tmp/live.png /tmp/shotrepo/"$VARIANT"/live.png
   if [ -s /tmp/desktop.png ]; then cp /tmp/desktop.png /tmp/shotrepo/"$VARIANT"/desktop.png; fi
+  [ -s /tmp/geom.txt ] && cp /tmp/geom.txt /tmp/shotrepo/"$VARIANT"/geom.txt
   date -u > /tmp/shotrepo/"$VARIANT"/updated.txt
   git -C /tmp/shotrepo add -A >/dev/null 2>&1
   git -C /tmp/shotrepo commit -qm "shot $VARIANT" >/dev/null 2>&1 || return 0
