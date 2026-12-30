@@ -61,7 +61,7 @@ jobs:
           sudo apt-get update -qq || true
           # 逐个装、失败不中断：runner 镜像换代时包名会变（libasound2 → libasound2t64），
           # 之前用一条 apt 全装，一个包名不对就整体失败，模拟器起不来只表现为黑屏。
-          for pkg in x11vnc novnc websockify xvfb xterm openbox xdotool wmctrl imagemagick x11-xserver-utils x11-utils \
+          for pkg in x11vnc novnc websockify xvfb openbox xdotool wmctrl imagemagick x11-xserver-utils x11-utils \
                      libpulse0 libpulse-dev libasound2t64 libasound2 libnss3 libxkbcommon0; do
             sudo apt-get install -y -qq "$pkg" >/dev/null 2>&1 && echo "  ok  $pkg" || echo "  skip $pkg"
           done
@@ -74,15 +74,26 @@ jobs:
       - name: 起 Xvfb + VNC + 公网隧道
         run: |
           set -e
-          Xvfb $DISPLAY -screen 0 1920x1080x24 -ac >/tmp/xvfb.log 2>&1 &
+          Xvfb $DISPLAY -screen 0 768x1280x24 -ac >/tmp/xvfb.log 2>&1 &
           sleep 3
-          # Xvfb 默认根窗口是纯黑。先铺底色 + 起一个窗口管理器 + 开一个提示终端，
-          # 这样一连上 noVNC 就有画面，而不是等模拟器起来之前的一片黑。
-          xsetroot -display $DISPLAY -solid "#3F0B4B" || true
+          # 桌面尺寸直接等于设备帧尺寸（768x1280），再让窗口管理器去掉标题栏、
+          # 把模拟器窗口摆到 0,0 并铺满 —— noVNC 里看到的就是一整块手机屏。
+          mkdir -p ~/.config/openbox
+          cat > ~/.config/openbox/rc.xml <<'RCXML'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <openbox_config xmlns="http://openbox.org/3.4/rc">
+            <applications>
+              <application>
+                <decor>no</decor>
+                <focus>yes</focus>
+                <position><x>0</x><y>0</y></position>
+                <maximized>yes</maximized>
+              </application>
+            </applications>
+          </openbox_config>
+          RCXML
+          xsetroot -display $DISPLAY -solid "#000000" || true
           (openbox >/tmp/wm.log 2>&1 &) || true
-          (xterm -display $DISPLAY -geometry 60x10+1180+12 -bg "#2b0a33" -fg "#F0E6F6" \
-             -fa Mono -fs 15 -T "boot log" \
-             -e bash -c 'echo "== Android 正在启动，请稍候 =="; for i in $($(which seq || echo echo) 1 8); do echo "$(date +%H:%M:%S) booting..."; sleep 15; done; echo '（马上自动关闭，画面即出现）'' >/tmp/xterm.log 2>&1 &) || true
           sleep 2
           PASS=$(tr -dc 'A-Z0-9' < /dev/urandom | head -c 8)
           echo "VNC_PASS=$PASS" >> "$GITHUB_ENV"
@@ -99,9 +110,9 @@ jobs:
           [ -n "$URL" ] || { echo "隧道未启动"; tail -30 /tmp/cf.log; exit 1; }
           {
             echo "=============================================================="
-            echo "  地址： $URL/vnc.html"
+            echo "  地址： $URL/vnc.html?autoconnect=true&resize=scale&password=$PASS"
             echo "  密码： $PASS"
-            echo "  （点 Connect → 输密码；左侧竖条可切全屏、剪贴板）"
+            echo "  （自动连接并拉伸铺满；右键/中键为滚轮，左侧竖条有剪贴板与全屏）"
             echo "=============================================================="
           } | tee /tmp/url.txt
 
@@ -145,7 +156,7 @@ jobs:
           emulator-boot-timeout: ${{ steps.img.outputs.boot }}
           # 故意不加 -no-window：窗口要画到 Xvfb 上，才能在 noVNC 里看到和点击
           # -skin/-scale 让窗口尺寸落在 1920x1080 内，否则窗口管理器摆不好就"看不到画面"
-          emulator-options: -no-snapshot-save -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -skin 768x1280 -scale 0.8
+          emulator-options: -no-snapshot-save -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -skin 768x1280 -scale 1
           script: bash tools/keepalive.sh "$KEEP_MIN" "$APKS" "$VARIANT"
 
       - name: 收拢诊断与截图
