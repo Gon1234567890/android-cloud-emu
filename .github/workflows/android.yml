@@ -101,14 +101,20 @@ jobs:
           x11vnc -display $DISPLAY -rfbport 5900 -passwd "$PASS" -forever -shared -bg -noxdamage -quiet
           sleep 2
           websockify --web /usr/share/novnc 6080 localhost:5900 >/tmp/ws.log 2>&1 &
-          nohup cloudflared tunnel --url http://localhost:6080 --no-autoupdate >/tmp/cf.log 2>&1 &
           URL=""
-          for i in $(seq 1 60); do
-            URL=$(grep -aoE 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/cf.log | head -1 || true)
-            [ -n "$URL" ] && break
-            sleep 2
+          for try in 1 2 3; do
+            pkill -f 'cloudflared' >/dev/null 2>&1 || true
+            : > /tmp/cf.log
+            nohup cloudflared tunnel --url http://localhost:6080 --no-autoupdate >/tmp/cf.log 2>&1 &
+            for i in $(seq 1 45); do
+              URL=$(grep -aoE 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/cf.log | head -1 || true)
+              [ -n "$URL" ] && break
+              sleep 2
+            done
+            if [ -n "$URL" ]; then echo "隧道第 $try 次尝试成功"; break; fi
+            echo "隧道第 $try 次没拿到地址，重启再试"; sleep 5
           done
-          [ -n "$URL" ] || { echo "隧道未启动"; tail -30 /tmp/cf.log; exit 1; }
+          [ -n "$URL" ] || { echo "隧道未启动（已重试 3 次）"; tail -40 /tmp/cf.log; exit 1; }
           {
             echo "=============================================================="
             echo "  地址： $URL/vnc.html?autoconnect=true&resize=scale&password=$PASS"
