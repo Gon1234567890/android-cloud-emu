@@ -51,6 +51,12 @@ push_shot() {
   [ -n "$GITHUB_TOKEN" ] || return 0
   [ -n "${GITHUB_REPOSITORY:-}" ] || return 0
   adb exec-out screencap -p > /tmp/live.png 2>/dev/null || return 0
+  # 同时回推一份"桌面本身"（即 noVNC 里看到的画面），用于确认手机窗口是否铺满
+  if command -v import >/dev/null 2>&1; then
+    import -window root /tmp/desktop.png 2>/dev/null || true
+  elif command -v xwd >/dev/null 2>&1; then
+    xwd -root -display "${DISPLAY:-:99}" 2>/dev/null | convert xwd:- /tmp/desktop.png 2>/dev/null || true
+  fi
   [ -s /tmp/live.png ] || return 0
   git init -q /tmp/shotrepo >/dev/null 2>&1
   git -C /tmp/shotrepo remote remove origin >/dev/null 2>&1 || true
@@ -60,6 +66,7 @@ push_shot() {
   git -C /tmp/shotrepo config user.email "ci@local" ; git -C /tmp/shotrepo config user.name "ci"
   git -C /tmp/shotrepo rm -q -r --cached . >/dev/null 2>&1 || true
   mkdir -p /tmp/shotrepo/"$VARIANT" && cp /tmp/live.png /tmp/shotrepo/"$VARIANT"/live.png
+  if [ -s /tmp/desktop.png ]; then cp /tmp/desktop.png /tmp/shotrepo/"$VARIANT"/desktop.png; fi
   date -u > /tmp/shotrepo/"$VARIANT"/updated.txt
   git -C /tmp/shotrepo add -A >/dev/null 2>&1
   git -C /tmp/shotrepo commit -qm "shot $VARIANT" >/dev/null 2>&1 || return 0
