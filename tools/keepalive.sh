@@ -48,12 +48,30 @@ adb shell pm list packages > /tmp/pkgs.txt 2>/dev/null || true
 grep -q com.android.vending /tmp/pkgs.txt && echo "有 Play 商店" || echo "无 Play 商店"
 grep -q com.google.android.gms /tmp/pkgs.txt && echo "有 GMS" || echo "无 GMS"
 if [ -n "$APKS" ]; then
+  : > /tmp/install.txt
   i=0
   for u in $APKS; do
     i=$((i+1))
-    if curl -fsSL -o "/tmp/app$i.apk" "$u"; then
-      adb install -r -g "/tmp/app$i.apk" >/dev/null 2>&1 && echo "OK $u" || echo "INSTALL FAIL $u"
-    else echo "DOWNLOAD FAIL $u"; fi
+    before=$(adb shell pm list packages 2>/dev/null | sort)
+    src=""
+    case "$u" in
+      http://*|https://*) curl -fsSL -o "/tmp/app$i.apk" "$u" && src="/tmp/app$i.apk" ;;
+      *) [ -f "$u" ] && src="$u" ;;
+    esac
+    if [ -z "$src" ]; then echo "取包失败 $u（既不是可访问的 URL，也不是存在的路径）" | tee -a /tmp/install.txt; continue; fi
+    echo "来源 $u -> $src ($(wc -c <"$src") 字节)" | tee -a /tmp/install.txt
+    if adb install -r -g "$src" >/tmp/inst$i.log 2>&1; then
+      after=$(adb shell pm list packages 2>/dev/null | sort)
+      pkg=$(comm -13 <(printf '%s\n' "$before") <(printf '%s\n' "$after") | sed -n 's/^package://p' | head -1)
+      echo "安装成功 $u -> ${pkg:-（未识别到新包）}" | tee -a /tmp/install.txt
+      if [ -n "$pkg" ]; then
+        adb shell monkey -p "$pkg" 1 >/dev/null 2>&1 || true
+        sleep 6
+        echo "已启动 $pkg（若画面停在启动页，请在 noVNC 里手动点图标）" | tee -a /tmp/install.txt
+      fi
+    else
+      echo "安装失败 $u :: $(tail -3 /tmp/inst$i.log | tr '\n' ' ')" | tee -a /tmp/install.txt
+    fi
     rm -f "/tmp/app$i.apk"
   done
 fi
@@ -79,6 +97,7 @@ push_shot() {
   mkdir -p /tmp/shotrepo/"$VARIANT" && cp /tmp/live.png /tmp/shotrepo/"$VARIANT"/live.png
   if [ -s /tmp/desktop.png ]; then cp /tmp/desktop.png /tmp/shotrepo/"$VARIANT"/desktop.png; fi
   [ -s /tmp/geom.txt ] && cp /tmp/geom.txt /tmp/shotrepo/"$VARIANT"/geom.txt
+  [ -s /tmp/install.txt ] && cp /tmp/install.txt /tmp/shotrepo/"$VARIANT"/install.txt
   date -u > /tmp/shotrepo/"$VARIANT"/updated.txt
   git -C /tmp/shotrepo add -A >/dev/null 2>&1
   git -C /tmp/shotrepo commit -qm "shot $VARIANT" >/dev/null 2>&1 || return 0
