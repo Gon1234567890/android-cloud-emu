@@ -28,7 +28,7 @@ on:
         description: "可选：APK 直链，空格分隔，开机后自动 adb install -r -g"
         type: string
         required: false
-        default: ""
+        default: "apk/base.apk"
 
 permissions:
   contents: write
