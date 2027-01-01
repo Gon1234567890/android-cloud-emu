@@ -1,1 +1,189 @@
-# placeholder (马上会被上传覆盖)
+name: 云端安卓模拟器（noVNC 可视可玩）
+
+# 三种镜像：
+#   google      = google_apis_playstore（谷歌框架 + Play 商店；商店下载需登录 Google 账号）
+#   gms-nostore = google_apis（有 GMS 服务、无商店、不用登录，适合配合 apks 参数装 APK）
+#   nogoogle    = default（纯净 AOSP，启动最快）
+# 要同时两台：Actions → Run workflow 分别选不同 variant，允许并发运行。
+
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: "镜像类型"
+        type: choice
+        required: true
+        options: [google, gms-nostore, nogoogle]
+        default: gms-nostore
+      api-level:
+        description: "Android 版本（API Level）"
+        type: choice
+        options: ["34", "33", "30"]
+        default: "34"
+      minutes:
+        description: "保持在线分钟数"
+        type: string
+        default: "40"
+      apks:
+        description: "可选：APK 直链，空格分隔，开机后自动 adb install -r -g"
+        type: string
+        required: false
+        default: "apk/base.apk"
+
+permissions:
+  contents: write
+  statuses: write
+
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      DISPLAY: ":99"
+      VARIANT: ${{ inputs.variant }}
+      KEEP_MIN: ${{ inputs.minutes }}
+      API: ${{ inputs.api-level }}
+      APKS: ${{ inputs.apks }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 启用 KVM（官方要求；没有它就是纯软件模拟，慢到不可用）
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: 安装 noVNC / x11vnc / 窗口管理器 / 模拟器依赖
+        run: |
+          sudo apt-get update -qq || true
+          # 逐个装、失败不中断：runner 镜像换代时包名会变（libasound2 → libasound2t64），
+          # 之前用一条 apt 全装，一个包名不对就整体失败，模拟器起不来只表现为黑屏。
+          for pkg in x11vnc novnc websockify xvfb openbox xdotool wmctrl imagemagick x11-xserver-utils x11-utils \
+                     libpulse0 libpulse-dev libasound2t64 libasound2 libnss3 libxkbcommon0; do
+            sudo apt-get install -y -qq "$pkg" >/dev/null 2>&1 && echo "  ok  $pkg" || echo "  skip $pkg"
+          done
+          ldconfig -p | grep -E "libpulse.so.0" || echo "  ⚠ libpulse.so.0 仍缺失"
+          curl -fsSL -o /tmp/cf \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          sudo install -m 755 /tmp/cf /usr/local/bin/cloudflared
+          cloudflared --version
+
+      - name: 起 Xvfb + VNC + 公网隧道
+        run: |
+          set -e
+          Xvfb $DISPLAY -screen 0 820x1400x24 -ac >/tmp/xvfb.log 2>&1 &
+          sleep 3
+          # 桌面尺寸直接等于设备帧尺寸（768x1280），再让窗口管理器去掉标题栏、
+          # 把模拟器窗口摆到 0,0 并铺满 —— noVNC 里看到的就是一整块手机屏。
+          mkdir -p ~/.config/openbox
+          cat > ~/.config/openbox/rc.xml <<'RCXML'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <openbox_config xmlns="http://openbox.org/3.4/rc">
+            <applications>
+              <application>
+                <decor>no</decor>
+                <focus>yes</focus>
+                <position><x>0</x><y>0</y></position>
+                <maximized>yes</maximized>
+              </application>
+            </applications>
+          </openbox_config>
+          RCXML
+          xrandr --display $DISPLAY --dpi 96 2>/dev/null || true
+          xsetroot -display $DISPLAY -solid "#000000" || true
+          (openbox >/tmp/wm.log 2>&1 &) || true
+          sleep 2
+          PASS=$(tr -dc 'A-Z0-9' < /dev/urandom | head -c 8)
+          echo "VNC_PASS=$PASS" >> "$GITHUB_ENV"
+          x11vnc -display $DISPLAY -rfbport 5900 -passwd "$PASS" -forever -shared -bg -noxdamage -quiet
+          sleep 2
+          websockify --web /usr/share/novnc 6080 localhost:5900 >/tmp/ws.log 2>&1 &
+          URL=""
+          for try in 1 2 3; do
+            pkill -f 'cloudflared' >/dev/null 2>&1 || true
+            : > /tmp/cf.log
+            nohup cloudflared tunnel --url http://localhost:6080 --no-autoupdate >/tmp/cf.log 2>&1 &
+            for i in $(seq 1 45); do
+              URL=$(grep -aoE 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/cf.log | head -1 || true)
+              [ -n "$URL" ] && break
+              sleep 2
+            done
+            if [ -n "$URL" ]; then echo "隧道第 $try 次尝试成功"; break; fi
+            echo "隧道第 $try 次没拿到地址，重启再试"; sleep 5
+          done
+          [ -n "$URL" ] || { echo "隧道未启动（已重试 3 次）"; tail -40 /tmp/cf.log; exit 1; }
+          {
+            echo "=============================================================="
+            echo "  地址： $URL/vnc.html?autoconnect=true&resize=scale&password=$PASS"
+            echo "  密码： $PASS"
+            echo "  （自动连接并拉伸铺满；右键/中键为滚轮，左侧竖条有剪贴板与全屏）"
+            echo "=============================================================="
+          } | tee /tmp/url.txt
+
+      - name: 发布访问地址到 commit status（运行中即可读取，无需翻日志）
+        if: always()
+        continue-on-error: true
+        env:
+          GH_API: https://api.github.com
+          GH_REPO: ${{ github.repository }}
+          GH_SHA: ${{ github.sha }}
+          GH_VARIANT: ${{ env.VARIANT }}
+          GH_RUNTIME_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash tools/publish-url.sh
+
+      - name: 镜像参数
+        id: img
+        run: |
+          case "$VARIANT" in
+            google)      echo "target=google_apis_playstore" >> "$GITHUB_OUTPUT"; echo "boot=1500" >> "$GITHUB_OUTPUT" ;;
+            gms-nostore) echo "target=google_apis" >> "$GITHUB_OUTPUT"; echo "boot=1200" >> "$GITHUB_OUTPUT" ;;
+            *)           echo "target=default" >> "$GITHUB_OUTPUT"; echo "boot=900" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: 启动模拟器（画面在上面那个 VNC 里）
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          QT_AUTO_SCREEN_SCALE_FACTOR: "0"
+          QT_ENABLE_HIGHDPI_SCALING: "0"
+          QT_SCALE_FACTOR: "1"
+          QT_SCREEN_SCALE_FACTORS: "1"
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        with:
+          api-level: ${{ env.API }}
+          target: ${{ steps.img.outputs.target }}
+          arch: x86_64
+          cores: 4
+          ram-size: 4096M
+          heap-size: 512M
+          disk-size: 8192M
+          profile: pixel_6
+          disable-animations: true
+          disable-linux-hw-accel: "false"
+          enable-hw-keyboard: "true"
+          emulator-boot-timeout: ${{ steps.img.outputs.boot }}
+          # 故意不加 -no-window：窗口要画到 Xvfb 上，才能在 noVNC 里看到和点击
+          # -skin/-scale 让窗口尺寸落在 1920x1080 内，否则窗口管理器摆不好就"看不到画面"
+          emulator-options: -no-snapshot-save -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -skin 768x1280 -scale 1
+          script: bash tools/keepalive.sh "$KEEP_MIN" "$APKS" "$VARIANT"
+
+      - name: 收拢诊断与截图
+        if: always()
+        run: |
+          mkdir -p out
+          cp -r shots out/ 2>/dev/null || true
+          cp /tmp/url.txt out/access-info.txt 2>/dev/null || true
+          tail -80 /tmp/cf.log > out/cloudflared.log 2>/dev/null || true
+          tail -40 /tmp/ws.log > out/websockify.log 2>/dev/null || true
+
+      - name: 上传产物
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-${{ inputs.variant }}
+          path: out/
+          if-no-files-found: ignore
+          retention-days: 7
