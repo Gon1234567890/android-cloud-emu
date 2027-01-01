@@ -28,6 +28,22 @@ for pat in 'geometry 60x10' 'Android 正在启动'; do
   pkill -f "$pat" >/dev/null 2>&1 || true
 done
 # 把模拟器窗口强制铺满桌面（Xvfb 820x1400，设备帧 768x1280）
+{
+  echo "== ABI =="; adb shell getprop ro.product.cpu.abi; adb shell getprop ro.product.cpu.abilist
+  echo "== 设备/构建 =="
+  for pv in ro.product.model ro.product.manufacturer ro.product.name ro.build.fingerprint ro.build.id ro.kernel.qemu ro.debuggable ro.product.cpu.abi; do
+    printf "%s = %s\n" "$pv" "$(adb shell getprop $pv 2>/dev/null | tr -d '\r')"
+  done
+  echo "== 硬件特性（Play 用这些过滤设备）=="
+  adb shell pm list features 2>/dev/null | tr -d '\r' | egrep -i "camera|telephony|gps|sensor|gles|verified|device_admin|fingerprint|nfc|bluetooth|watch|tv|automotive" | head -20
+  echo "== GMS / Play 版本 =="
+  adb shell dumpsys package com.google.android.gms 2>/dev/null | grep -m1 versionName | tr -d '\r'
+  adb shell dumpsys package com.android.vending 2>/dev/null | grep -m1 versionName | tr -d '\r'
+  echo "== 已安装的微软系 =="
+  adb shell pm list packages 2>/dev/null | grep -iE "microsoft|edge|onedrive|teams|office|launcher" | tr -d '\r'
+  echo "== GLES/驱动 =="
+  adb shell getprop ro.opengles.version 2>/dev/null | tr -d '\r'
+} > /tmp/diag.txt 2>/dev/null || true
 WINS=$(xdotool search --name "Android Emulator" 2>/dev/null; xdotool search --class "qemu" 2>/dev/null; xdotool search --class "emulator" 2>/dev/null)
 for round in 1 2 3; do
   for w in $WINS; do
@@ -98,6 +114,7 @@ push_shot() {
   if [ -s /tmp/desktop.png ]; then cp /tmp/desktop.png /tmp/shotrepo/"$VARIANT"/desktop.png; fi
   [ -s /tmp/geom.txt ] && cp /tmp/geom.txt /tmp/shotrepo/"$VARIANT"/geom.txt
   [ -s /tmp/install.txt ] && cp /tmp/install.txt /tmp/shotrepo/"$VARIANT"/install.txt
+  [ -s /tmp/diag.txt ] && cp /tmp/diag.txt /tmp/shotrepo/"$VARIANT"/diag.txt
   date -u > /tmp/shotrepo/"$VARIANT"/updated.txt
   git -C /tmp/shotrepo add -A >/dev/null 2>&1
   git -C /tmp/shotrepo commit -qm "shot $VARIANT" >/dev/null 2>&1 || return 0
